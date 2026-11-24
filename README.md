@@ -115,9 +115,9 @@ tercatat, estimasi fee dari metadata pair, P&L terwujud dengan basis rata-rata,
 dan hasil pasar dari snapshot terakhir. Bila qty snapshot tidak cocok dengan
 riwayat `trades`, P&L berjalan **tidak dihitung** dan alasannya ditampilkan.
 Estimasi dari metadata pair bukan fee aktual. Untuk transaksi baru, `sync_trades` kini menyimpan `fee`
-dari `commission` (v2) / `fee` (v1) bursa; baris lama tetap nol sampai
-direkonsiliasi. Rincian: `docs/REVIEW_PNL_2026-11-24.md` dan
-`docs/REVIEW_FEE_API_2026-11-24.md`.
+dari `commission` (v2) / `fee` (v1) bursa; fee historis sudah diisi ulang
+pada 24 Nov 2026. Rincian: `docs/REVIEW_PNL_2026-11-24.md`,
+`docs/REVIEW_FEE_API_2026-11-24.md`, dan `docs/REVIEW_BACKFILL_FEE_2026-11-24.md`.
 
 ## Catatan operasional
 

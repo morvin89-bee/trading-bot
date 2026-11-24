@@ -61,8 +61,8 @@ Kunci `commission`/`commissionAsset` sesuai dokumentasi.
 
 ## DECISION FOR ME
 
-1. Bolehkah saya menulis ke `portfolio.db` untuk backfill fee 5 transaksi
-   lama? Ini satu-satunya cara laporan P&L historis menjadi akurat.
+1. **Selesai 2026-11-24:** backfill fee 5 transaksi lama dengan izin eksplisit.
+   Rincian: `docs/REVIEW_BACKFILL_FEE_2026-11-24.md`.
 2. Apakah `my_trades` perlu ditambah parameter waktu agar backfill dan
    sinkronisasi historis bisa dijalankan? Perubahan ini menyentuh jalur
    pembacaan API, bukan jalur order, tetapi tetap perlu keputusan tertulis.
