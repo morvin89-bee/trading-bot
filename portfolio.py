@@ -249,7 +249,7 @@ def sync_trades(conn, pairs=None):
                 "price": t.get("price"),
                 "qty": t.get("qty"),
                 "quote": t.get("quote"),
-                "fee": 0,
+                "fee": float(t.get("fee") or 0),
                 "ts": t.get("time"),
                 "source": "api",
                 "external_id": f"{pair}:{t.get('id')}",

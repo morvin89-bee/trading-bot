@@ -114,8 +114,10 @@ Perintah ini hanya **membaca** DB. Ia menampilkan fee yang benar-benar
 tercatat, estimasi fee dari metadata pair, P&L terwujud dengan basis rata-rata,
 dan hasil pasar dari snapshot terakhir. Bila qty snapshot tidak cocok dengan
 riwayat `trades`, P&L berjalan **tidak dihitung** dan alasannya ditampilkan.
-Fee bursa belum tersedia di `indodax_api.my_trades`, sehingga angka estimasi
-bukan fee aktual. Rincian: `docs/REVIEW_PNL_2026-11-24.md`.
+Estimasi dari metadata pair bukan fee aktual. Untuk transaksi baru, `sync_trades` kini menyimpan `fee`
+dari `commission` (v2) / `fee` (v1) bursa; baris lama tetap nol sampai
+direkonsiliasi. Rincian: `docs/REVIEW_PNL_2026-11-24.md` dan
+`docs/REVIEW_FEE_API_2026-11-24.md`.
 
 ## Catatan operasional
 

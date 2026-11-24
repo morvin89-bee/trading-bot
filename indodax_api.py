@@ -195,7 +195,34 @@ def _unwrap_v2(resp, pair):
     return []
 
 
-def _normalize_v1(raw):
+def _fee_idr(t, *, pair=None, versi=2):
+    """Fee dalam rupiah dari satu baris transaksi, atau 0 bila tak tersedia.
+
+    Sumber (dokumentasi resmi Indodax):
+    - v2 `/api/v2/myTrades`: `commission` + `commissionAsset` (IDR/USDT);
+    - v1 `tradeHistory`: `fee`.
+
+    Aset non-IDR sengaja dikembalikan 0, bukan dikonversi memakai harga
+    sembarangan: kolom `trades.fee` di DB ini berarti rupiah.
+    """
+    if versi == 2:
+        nilai = t.get("commission")
+        aset = str(t.get("commissionAsset") or "").lower()
+        if nilai is None or aset != "idr":
+            return 0.0
+    else:
+        nilai = t.get("fee")
+        if nilai is None:
+            return 0.0
+        if pair and not str(pair).lower().endswith("_idr"):
+            return 0.0
+    try:
+        return max(0.0, float(nilai))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _normalize_v1(raw, pair=None):
     """Format v1 -> format baku."""
     out = []
     for t in raw:
@@ -213,6 +240,7 @@ def _normalize_v1(raw):
             "price": price,
             "qty": qty,
             "quote": qty * price,
+            "fee": _fee_idr(t, pair=pair, versi=1),
             "time": _parse_date(str(t.get("date") or "")),
         })
     return out
@@ -256,6 +284,7 @@ def _normalize_v2(raw):
             "price": price,
             "qty": qty,
             "quote": quote,
+            "fee": _fee_idr(t, versi=2),
             "time": ts,
         })
     return out
@@ -265,7 +294,8 @@ def my_trades(pair):
     """Riwayat transaksi untuk satu pair (auto-detect TAPI v1/v2).
 
     Mengembalikan list of dict:
-      {id, side, price, qty, quote, time}
+      {id, side, price, qty, quote, fee, time}. `fee` dalam rupiah; 0 bila
+      bursa tidak memberikan data fee yang bisa dipakai.
     """
     key, secret = _creds()
     if not key or not secret:
@@ -290,7 +320,7 @@ def my_trades(pair):
             if not resp.get("success"):
                 raise RuntimeError(
                     f"API menolak: {resp.get('error')}")
-            trades = _normalize_v1(_unwrap_v1(resp, pair))
+            trades = _normalize_v1(_unwrap_v1(resp, pair), pair=pair)
             _WORKING = "v1"
             return trades
         except Exception as e:
