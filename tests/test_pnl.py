@@ -94,7 +94,7 @@ def test_format_laporan_menampilkan_peringatan_fee():
 
 
 def test_qty_snapshot_tidak_cocok_membuat_pnl_berjalan_tidak_dihitung():
-    """Qty snapshot vs riwayat trades beda -> jangan tampilkan angka palsu."""
+    """Qty snapshot lebih kecil dari riwayat trades -> jangan tampilkan angka palsu."""
     trades = [_trade("eth_idr", "buy", 100, 2, 200, fee=0)]
     snap = {
         "ts": 3, "total_idr": 100, "contributions_idr": 200,
@@ -108,3 +108,40 @@ def test_qty_snapshot_tidak_cocok_membuat_pnl_berjalan_tidak_dihitung():
     assert hasil["pnl_berjalan"] is None
     assert any("tidak cocok" in w.lower() for w in hasil["peringatan"])
     assert "tidak dihitung" in pnl.format_laporan(hasil).lower()
+
+
+def test_reward_staking_dibaca_dari_saldo_bukan_ditolak():
+    """Saldo bursa otoritatif: kelebihan qty adalah reward berbiaya nol."""
+    trades = [_trade("eth_idr", "buy", 100, 2, 200, fee=0)]
+    snap = {
+        "ts": 3, "total_idr": 250, "contributions_idr": 200,
+        "market_idr": 50,
+        "breakdown_json": json.dumps([
+            {"coin": "eth", "pair": "eth_idr", "qty": 2.5,
+             "price": 100, "value_idr": 250},
+        ]),
+    }
+    hasil = pnl.ringkasan_dari_data(trades, [snap], {})
+    assert hasil["pnl_berjalan"] == 50
+    assert hasil["reward_terinferensi"]["eth_idr"] == 0.5
+    assert any("reward" in w.lower() for w in hasil["peringatan"])
+
+
+def test_reward_tercatat_mengurangi_estimasi_reward():
+    """Baris reward yang sudah ada tidak boleh dihitung dua kali."""
+    trades = [
+        _trade("eth_idr", "buy", 100, 2, 200, fee=0),
+        dict(pair="eth_idr", side="reward", price=0, qty=0.5,
+             quote=0, fee=0, ts=2, source="manual", external_id=None),
+    ]
+    snap = {
+        "ts": 3, "total_idr": 250, "contributions_idr": 200,
+        "market_idr": 50,
+        "breakdown_json": json.dumps([
+            {"coin": "eth", "pair": "eth_idr", "qty": 2.5,
+             "price": 100, "value_idr": 250},
+        ]),
+    }
+    hasil = pnl.ringkasan_dari_data(trades, [snap], {})
+    assert hasil["reward_terinferensi"].get("eth_idr", 0) == 0
+    assert hasil["pnl_berjalan"] == 50

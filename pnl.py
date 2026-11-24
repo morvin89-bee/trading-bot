@@ -4,10 +4,14 @@ Modul ini sengaja tidak menulis database, tidak membuka jaringan, dan tidak
 menyentuh jalur order. Ia menjawab satu pertanyaan: "berapa untung/ rugi
 setelah memperhitungkan biaya yang tercatat?"
 
-Fee aktual dari bursa saat ini TIDAK tersedia di `indodax_api.my_trades`, jadi
-`trades.fee` umumnya nol. Modul tidak mengarang fee: bila metadata pair
-memiliki `fee_pct`, tarif itu dipakai hanya sebagai **estimasi** dan selalu
-diberi label demikian.
+Kuantitas position diambil dari snapshot saldo bursa (otoritatif, sesuai
+`portfolio.compute_holdings`), bukan dari `trades`. Kelebihan qty dibaca
+sebagai reward staking berbiaya nol. Kekurangan qty berarti ada penjualan
+di luar catatan — P&L berjalan sengaja tidak dihitung.
+
+`trades.fee` berisi fee aktual untuk transaksi yang disinkronkan. Bila fee
+benar-benar tidak tersedia, modul tidak mengarang angka: tarif `fee_pct`
+metadata dipakai hanya sebagai estimasi dan diberi label demikian.
 """
 import argparse
 import json
@@ -72,6 +76,18 @@ def pnl_berpasangan(trades):
     return hasil
 
 
+def _qty_reward(trades):
+    """Kuantitas reward staking yang sudah tercatat sebagai baris `reward`."""
+    hasil = {}
+    for t in trades:
+        if str(t.get("side") or "").lower() != "reward":
+            continue
+        pair = t.get("pair")
+        if pair:
+            hasil[pair] = hasil.get(pair, 0.0) + float(t.get("qty") or 0)
+    return hasil
+
+
 def _breakdown(snapshot):
     if snapshot is None:
         return {}
@@ -120,15 +136,26 @@ def ringkasan_dari_data(trades, snapshots, fee_pct):
     est, est_per_pair = estimasi_fee(trades, fee_pct)
 
     nilai = _breakdown(snap)
+    reward_tercatat = _qty_reward(trades)
     tidak_cocok = []
+    reward_terinferensi = {}
     for pair, s in per_pair.items():
         b = nilai.get(pair)
         if b is None:
             continue
         qty_snap = float(b.get("qty") or 0)
-        beda = abs(qty_snap - s["qty"])
-        if beda > max(1e-8, abs(s["qty"]) * 1e-6):
-            tidak_cocok.append((pair, s["qty"], qty_snap))
+        ekspektasi = s["qty"] + reward_tercatat.get(pair, 0.0)
+        beda = abs(qty_snap - ekspektasi)
+        if beda <= max(1e-8, abs(ekspektasi) * 1e-6):
+            continue
+        if qty_snap < ekspektasi:
+            # Saldo lebih kecil dari order yang tercatat: ada penjualan di
+            # luar bot atau baris historis. Jangan mengarang basisnya.
+            tidak_cocok.append((pair, ekspektasi, qty_snap))
+        else:
+            # Saldo lebih besar: ini reward staking yang belum dicatat.
+            # Sesuai `compute_holdings`, reward menambah qty tanpa biaya.
+            reward_terinferensi[pair] = qty_snap - ekspektasi
 
     berjalan = None
     untuk_snapshot = {}
@@ -158,6 +185,10 @@ def ringkasan_dari_data(trades, snapshots, fee_pct):
         peringatan.append(
             f"{pair}: qty snapshot {q_snap:.8g} tidak cocok dengan riwayat "
             f"trades {q_trades:.8g}; P&L berjalan tidak dihitung.")
+    for pair, qty in reward_terinferensi.items():
+        peringatan.append(
+            f"{pair}: estimasi reward staking {qty:.8g} koin belum tercatat "
+            "di trades; saldo bursa dipakai sebagai otoritas (biaya nol).")
     for pair, s in per_pair.items():
         if s["jual_tanpa_beli"]:
             peringatan.append(
@@ -180,6 +211,7 @@ def ringkasan_dari_data(trades, snapshots, fee_pct):
         "pnl_terwujud": sum(s["realized_idr"] for s in per_pair.values()),
         "pnl_berjalan": berjalan,
         "pnl_berjalan_per_pair": untuk_snapshot,
+        "reward_terinferensi": reward_terinferensi,
         "estimasi_fee": est,
         "estimasi_fee_per_pair": est_per_pair,
         "peringatan": peringatan,
@@ -212,6 +244,10 @@ def format_laporan(r):
     else:
         baris.append(
             f"P&L berjalan (snapshot - basis): Rp {r['pnl_berjalan']:,.0f}")
+    if r["reward_terinferensi"]:
+        ringkas = ", ".join(
+            f"{p}={q:.8g}" for p, q in sorted(r["reward_terinferensi"].items()))
+        baris.append(f"Reward staking terinferensi (koin): {ringkas}")
     baris.append(
         f"Fee tercatat: Rp {r['biaya']['total_fee_tercatat']:,.0f} "
         f"({r['biaya']['trade_tanpa_fee']} dari "
