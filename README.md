@@ -3,7 +3,8 @@
 Bot portofolio **semi-otomatis** untuk Indodax. Data dibaca *read-only*;
 bot mengusulkan aksi lewat Telegram, dan **order hanya dikirim setelah kamu
 menekan tombol Setuju**. Secara bawaan bot berjalan dalam **mode bayangan**
-(shadow) dan tidak mengirim order.
+(shadow) dan tidak mengirim order. **Status operasional saat ini: live sejak
+23 Nov 2026** — lihat bagian "Mode bayangan dan go-live".
 
 ## Fitur
 
@@ -80,6 +81,13 @@ python portfolio_cli.py status
 ```
 
 ## Mode bayangan dan go-live
+
+**Status saat ini (24 Nov 2026): LIVE.** Sakelar `v1_enabled` dinyalakan lagi
+pada 23 Nov 2026 07:55 WIB setelah `shadow_day` mencapai 7. Preflight
+2026-11-24: `canTrade=True`, `canWithdraw=False`, GO. Bot kini **dapat**
+mengirim order setelah tombol Setuju — bukan mode bayangan lagi. Bukti dan batas
+verifikasi: `docs/REVIEW_GOLIVE_2026-11-23.md`. Untuk kembali ke bayangan,
+ikuti `docs/RUNBOOK_SAKELAR.md` §e1 / `docs/GOLIVE_CHECKLIST.md` §0 langkah 8.
 
 - Bot mulai dalam mode bayangan; setiap penolakan mereset hitungan hari.
 - Sakelar live hanya bisa naik setelah `GO_LIVE_SHADOW_DAYS` hari bayangan

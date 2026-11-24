@@ -5,6 +5,11 @@ di sini yang menyalakan `v1_enabled`. Sakelar tetap hanya lewat
 `main_loop.aktifkan_live(conn)` yang dipanggil manusia setelah semua kotak
 di bawah dicentang.
 
+> Catatan status: go-live dilakukan 2026-11-23 07:55 WIB (`v1_enabled` 0→1
+> lewat `aktifkan_live`). Bukti dan batas verifikasi ada di
+> `docs/REVIEW_GOLIVE_2026-11-23.md`. Dokumen ini tetap gerbang manusia, bukan
+> catatan bahwa semua kotak di bawah sudah tercentang.
+
 Tanggal: 2026-11-08 · Branch: `fix/review-p1`
 
 ---
