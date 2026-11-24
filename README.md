@@ -104,6 +104,19 @@ python -m pytest -q
 
 Test suite tidak membuka koneksi jaringan (dijaga `conftest.py`).
 
+## Laporan P&L (read-only)
+
+```powershell
+python -m pnl --db portfolio.db
+```
+
+Perintah ini hanya **membaca** DB. Ia menampilkan fee yang benar-benar
+tercatat, estimasi fee dari metadata pair, P&L terwujud dengan basis rata-rata,
+dan hasil pasar dari snapshot terakhir. Bila qty snapshot tidak cocok dengan
+riwayat `trades`, P&L berjalan **tidak dihitung** dan alasannya ditampilkan.
+Fee bursa belum tersedia di `indodax_api.my_trades`, sehingga angka estimasi
+bukan fee aktual. Rincian: `docs/REVIEW_PNL_2026-11-24.md`.
+
 ## Catatan operasional
 
 - `portfolio.db` berisi riwayat portofolio dan **tidak** masuk Git.

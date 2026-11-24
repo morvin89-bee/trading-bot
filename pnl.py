@@ -1,0 +1,245 @@
+"""Laporan P&L bersih untuk portofolio Indodax — READ-ONLY.
+
+Modul ini sengaja tidak menulis database, tidak membuka jaringan, dan tidak
+menyentuh jalur order. Ia menjawab satu pertanyaan: "berapa untung/ rugi
+setelah memperhitungkan biaya yang tercatat?"
+
+Fee aktual dari bursa saat ini TIDAK tersedia di `indodax_api.my_trades`, jadi
+`trades.fee` umumnya nol. Modul tidak mengarang fee: bila metadata pair
+memiliki `fee_pct`, tarif itu dipakai hanya sebagai **estimasi** dan selalu
+diberi label demikian.
+"""
+import argparse
+import json
+import sqlite3
+import sys
+import time
+from pathlib import Path
+
+import portfolio_store
+
+MAX_UMUR_METADATA_S = 86400
+
+
+def biaya(trades):
+    """Ringkas fee yang benar-benar tercatat di baris trades."""
+    daftar = list(trades)
+    tanpa_fee = sum(
+        1 for t in daftar if abs(float(t.get("fee") or 0)) <= 1e-12)
+    return {
+        "jumlah_trade": len(daftar),
+        "trade_tanpa_fee": tanpa_fee,
+        "total_fee_tercatat": sum(float(t.get("fee") or 0) for t in daftar),
+    }
+
+
+def pnl_berpasangan(trades):
+    """Hitung basis rata-rata, hasil jual, dan sisa posisi per pair.
+
+    Fee beli menaikkan basis; fee jual mengurangi hasil. Jual tanpa beli
+    sebelumnya dihitung sebagai `jual_tanpa_beli` dan tidak mengarang basis.
+    """
+    urut = sorted(enumerate(trades), key=lambda pas: (float(pas[1].get("ts") or 0), pas[0]))
+    hasil = {}
+    for _, t in urut:
+        pair = t.get("pair")
+        if not pair:
+            continue
+        s = hasil.setdefault(pair, {
+            "qty": 0.0, "basis": 0.0, "basis_per_qty": 0.0,
+            "realized_idr": 0.0, "jual_tanpa_beli": 0,
+        })
+        qty = float(t.get("qty") or 0)
+        quote = float(t.get("quote") or 0)
+        fee = float(t.get("fee") or 0)
+        side = str(t.get("side") or "").lower()
+        if side == "buy":
+            if qty <= 0:
+                continue
+            s["qty"] += qty
+            s["basis"] += quote + fee
+        elif side == "sell":
+            if s["qty"] <= 0:
+                s["jual_tanpa_beli"] += 1
+                continue
+            basis_per_qty = s["basis"] / s["qty"]
+            terpakai = min(qty, s["qty"])
+            s["realized_idr"] += (quote - fee) - basis_per_qty * terpakai
+            s["basis"] -= basis_per_qty * terpakai
+            s["qty"] -= terpakai
+    for s in hasil.values():
+        s["basis_per_qty"] = s["basis"] / s["qty"] if s["qty"] > 0 else 0.0
+    return hasil
+
+
+def _breakdown(snapshot):
+    if snapshot is None:
+        return {}
+    try:
+        baris = json.loads(snapshot.get("breakdown_json") or "[]")
+    except (TypeError, ValueError):
+        return {}
+    return {(b.get("pair") or b.get("coin")): b for b in baris if isinstance(b, dict)}
+
+
+def _fee_pct_cache(conn):
+    """Baca tarif fee dari cache metadata pair. Tidak menulis, tidak menaik."""
+    try:
+        rows = conn.execute(
+            "SELECT pair, fee_pct, fetched_ts FROM pair_meta").fetchall()
+    except sqlite3.OperationalError:
+        return {}
+    return {r[0]: {"fee_pct": float(r[1] or 0), "fetched_ts": float(r[2] or 0)}
+            for r in rows}
+
+
+def estimasi_fee(trades, fee_pct):
+    """Estimasi fee untuk trade yang `fee`-nya nol, memakai tarif metadata."""
+    total = 0.0
+    per_pair = {}
+    for t in trades:
+        if abs(float(t.get("fee") or 0)) > 1e-12:
+            continue
+        meta = fee_pct.get(t.get("pair")) or {}
+        tarif = float(meta.get("fee_pct") or 0)
+        if tarif <= 0:
+            continue
+        nilai = float(t.get("quote") or 0) * tarif
+        total += nilai
+        per_pair[t.get("pair")] = per_pair.get(t.get("pair"), 0.0) + nilai
+    return total, per_pair
+
+
+def ringkasan_dari_data(trades, snapshots, fee_pct):
+    """Rangkai laporan dari data yang sudah dibaca (murni, tanpa I/O)."""
+    trades = list(trades)
+    snaps = sorted(snapshots or [], key=lambda s: float(s.get("ts") or 0))
+    snap = snaps[-1] if snaps else None
+    bi = biaya(trades)
+    per_pair = pnl_berpasangan(trades)
+    est, est_per_pair = estimasi_fee(trades, fee_pct)
+
+    nilai = _breakdown(snap)
+    tidak_cocok = []
+    for pair, s in per_pair.items():
+        b = nilai.get(pair)
+        if b is None:
+            continue
+        qty_snap = float(b.get("qty") or 0)
+        beda = abs(qty_snap - s["qty"])
+        if beda > max(1e-8, abs(s["qty"]) * 1e-6):
+            tidak_cocok.append((pair, s["qty"], qty_snap))
+
+    berjalan = None
+    untuk_snapshot = {}
+    if snap is not None and not tidak_cocok:
+        berjalan = 0.0
+        for pair, s in per_pair.items():
+            b = nilai.get(pair)
+            if b is None or s["qty"] <= 0:
+                continue
+            nilai_pasar = float(b.get("value_idr") or 0)
+            selisih = nilai_pasar - s["basis"]
+            untuk_snapshot[pair] = selisih
+            berjalan += selisih
+
+    peringatan = []
+    if bi["trade_tanpa_fee"]:
+        peringatan.append(
+            f"{bi['trade_tanpa_fee']} trade belum tercatat fee-nya (fee = 0); "
+            "P&L tanpa fee ini optimistis.")
+    if est > 0:
+        peringatan.append(
+            f"Estimasi fee {est:,.0f} Rp berdasarkan fee_pct metadata — "
+            "bukan fee aktual dari bursa.")
+    if snap is None:
+        peringatan.append("Tidak ada snapshot; P&L berjalan tidak dihitung.")
+    for pair, q_trades, q_snap in tidak_cocok:
+        peringatan.append(
+            f"{pair}: qty snapshot {q_snap:.8g} tidak cocok dengan riwayat "
+            f"trades {q_trades:.8g}; P&L berjalan tidak dihitung.")
+    for pair, s in per_pair.items():
+        if s["jual_tanpa_beli"]:
+            peringatan.append(
+                f"{pair}: {s['jual_tanpa_beli']} jual tanpa riwayat beli; "
+                "basis tidak dikarang.")
+    basi = [p for p, m in fee_pct.items()
+            if time.time() - m.get("fetched_ts", 0) > MAX_UMUR_METADATA_S]
+    if basi:
+        peringatan.append(
+            "Metadata pair basi untuk: " + ", ".join(sorted(basi)) +
+            "; estimasi fee hanya indikatif.")
+
+    return {
+        "waktu_snapshot": float(snap["ts"]) if snap else None,
+        "total_idr": float(snap["total_idr"]) if snap else None,
+        "contributions_idr": float(snap["contributions_idr"]) if snap else None,
+        "market_idr": float(snap["market_idr"]) if snap else None,
+        "biaya": bi,
+        "per_pair": per_pair,
+        "pnl_terwujud": sum(s["realized_idr"] for s in per_pair.values()),
+        "pnl_berjalan": berjalan,
+        "pnl_berjalan_per_pair": untuk_snapshot,
+        "estimasi_fee": est,
+        "estimasi_fee_per_pair": est_per_pair,
+        "peringatan": peringatan,
+    }
+
+
+def ringkasan(conn):
+    """Baca `portfolio.db` tanpa menulis apa pun."""
+    return ringkasan_dari_data(
+        portfolio_store.list_trades(conn),
+        portfolio_store.list_snapshots(conn),
+        _fee_pct_cache(conn),
+    )
+
+
+def format_laporan(r):
+    """Buat laporan teks pendek untuk dibaca manusia."""
+    baris = ["LAPORAN P&L BERSIH (read-only)"]
+    if r["waktu_snapshot"] is not None:
+        baris.append(
+            f"Snapshot: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(r['waktu_snapshot']))}")
+        baris.append(f"Kontribusi: Rp {r['contributions_idr']:,.0f}")
+        baris.append(f"Nilai portofolio: Rp {r['total_idr']:,.0f}")
+        baris.append(f"Hasil pasar (snapshot): Rp {r['market_idr']:,.0f}")
+    else:
+        baris.append("Snapshot: tidak ada")
+    baris.append(f"P&L terwujud (basis rata-rata): Rp {r['pnl_terwujud']:,.0f}")
+    if r["pnl_berjalan"] is None:
+        baris.append("P&L berjalan: tidak dihitung (lihat catatan).")
+    else:
+        baris.append(
+            f"P&L berjalan (snapshot - basis): Rp {r['pnl_berjalan']:,.0f}")
+    baris.append(
+        f"Fee tercatat: Rp {r['biaya']['total_fee_tercatat']:,.0f} "
+        f"({r['biaya']['trade_tanpa_fee']} dari "
+        f"{r['biaya']['jumlah_trade']} trade belum tercatat)")
+    if r["estimasi_fee"]:
+        baris.append(f"Estimasi fee dari metadata: Rp {r['estimasi_fee']:,.0f}")
+    baris.append("Catatan:")
+    for p in r["peringatan"]:
+        baris.append(f"- {p}")
+    return "\n".join(baris)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Laporan P&L portofolio (read-only).")
+    ap.add_argument("--db", default="portfolio.db")
+    args = ap.parse_args(argv)
+    path = Path(args.db).resolve()
+    if not path.exists():
+        print(f"Database tidak ditemukan: {path}", file=sys.stderr)
+        return 2
+    conn = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    try:
+        print(format_laporan(ringkasan(conn)))
+    finally:
+        conn.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
