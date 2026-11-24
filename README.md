@@ -8,7 +8,8 @@ menekan tombol Setuju**. Secara bawaan bot berjalan dalam **mode bayangan**
 ## Fitur
 
 - Pemantauan portofolio dan harga dari Indodax (read-only).
-- Usulan DCA, rebalance, dan take-profit lewat Telegram dengan tombol konfirmasi.
+- Usulan DCA dan take-profit lewat Telegram dengan tombol konfirmasi.
+  (`rebalance_actions` hanya memberi saran di dashboard, bukan jalur order.)
 - Pengaman: batas order, gerbang spread orderbook, rekonsiliasi saldo,
   deteksi izin API, dan kunci satu instance.
 - Mode bayangan minimal 7 hari bersih sebelum sakelar live bisa dinyalakan.
@@ -21,7 +22,7 @@ menekan tombol Setuju**. Secara bawaan bot berjalan dalam **mode bayangan**
 |---|---|
 | `main_loop.py` | Denyut utama: rekonsiliasi, polling Telegram, usulan, gerbang shadow |
 | `engine.py` | Membuat proposal dan memproses jawaban tombol |
-| `rules.py`, `safeguards.py`, `spread.py` | Aturan DCA/rebalance/take-profit dan pengaman eksekusi |
+| `rules.py`, `safeguards.py`, `spread.py` | Aturan DCA/take-profit dan pengaman eksekusi; `rebalance_actions` hanya untuk saran dashboard |
 | `executor.py`, `indodax_transport.py` | Jalur order (hanya aktif setelah live) |
 | `portfolio.py`, `portfolio_store.py`, `price_feed.py` | Data portofolio, SQLite, dan harga publik |
 | `indodax_api.py` | TAPI Indodax (baca saldo & riwayat) |
