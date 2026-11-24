@@ -116,7 +116,7 @@ dan hasil pasar dari snapshot terakhir. Qty dari saldo bursa menjadi otoritas; k
 Estimasi dari metadata pair bukan fee aktual. Untuk transaksi baru, `sync_trades` kini menyimpan `fee`
 dari `commission` (v2) / `fee` (v1) bursa; fee historis sudah diisi ulang
 pada 24 Nov 2026. Rincian: `docs/REVIEW_PNL_2026-11-24.md`,
-`docs/REVIEW_FEE_API_2026-11-24.md`, `docs/REVIEW_BACKFILL_FEE_2026-11-24.md`, dan `docs/REVIEW_PNL_SALDO_2026-11-24.md`.
+`docs/REVIEW_FEE_API_2026-11-24.md`, `docs/REVIEW_BACKFILL_FEE_2026-11-24.md`, dan `docs/REVIEW_PNL_SALDO_2026-11-24.md`, dan `docs/REVIEW_SELL_DCA_DB_2026-11-24.md`.
 
 ## Catatan operasional
 
