@@ -126,9 +126,10 @@ def estimasi_fee(trades, fee_pct):
     return total, per_pair
 
 
-def ringkasan_dari_data(trades, snapshots, fee_pct):
+def ringkasan_dari_data(trades, snapshots, fee_pct, deposits=None):
     """Rangkai laporan dari data yang sudah dibaca (murni, tanpa I/O)."""
     trades = list(trades)
+    deposits = list(deposits or [])
     snaps = sorted(snapshots or [], key=lambda s: float(s.get("ts") or 0))
     snap = snaps[-1] if snaps else None
     bi = biaya(trades)
@@ -170,6 +171,39 @@ def ringkasan_dari_data(trades, snapshots, fee_pct):
             untuk_snapshot[pair] = selisih
             berjalan += selisih
 
+    total_deposit = sum(float(d.get("idr") or 0) for d in deposits)
+    keluar = sum(
+        float(t.get("quote") or 0) + float(t.get("fee") or 0)
+        for t in trades if str(t.get("side") or "").lower() == "buy")
+    masuk = sum(
+        float(t.get("quote") or 0) - float(t.get("fee") or 0)
+        for t in trades if str(t.get("side") or "").lower() == "sell")
+    kas_tercatat = total_deposit - keluar + masuk
+    kas_snapshot = sum(
+        float(b.get("value_idr") or 0)
+        for pair, b in nilai.items() if pair == "IDR")
+    selisih_kas = kas_snapshot - kas_tercatat
+    koin_tanpa_basis = sum(
+        float(b.get("value_idr") or 0)
+        for pair, b in nilai.items()
+        if pair != "IDR" and pair not in per_pair)
+    terwujud = sum(s["realized_idr"] for s in per_pair.values())
+    market = float(snap["market_idr"]) if snap else None
+    hitungan = (terwujud + (berjalan or 0.0) + koin_tanpa_basis
+                + kas_snapshot - kas_tercatat)
+    cocok = (snap is not None and berjalan is not None and market is not None
+             and abs(hitungan - market) <= 0.01)
+    rekonsiliasi = {
+        "deposit": total_deposit,
+        "kas_tercatat": kas_tercatat,
+        "kas_snapshot": kas_snapshot,
+        "selisih_kas": selisih_kas,
+        "koin_tanpa_basis": koin_tanpa_basis,
+        "hitung_market": hitungan,
+        "market_snapshot": market,
+        "cocok": cocok,
+    }
+
     peringatan = []
     if bi["trade_tanpa_fee"]:
         peringatan.append(
@@ -201,6 +235,12 @@ def ringkasan_dari_data(trades, snapshots, fee_pct):
             "Metadata pair basi untuk: " + ", ".join(sorted(basi)) +
             "; estimasi fee hanya indikatif.")
 
+    if abs(selisih_kas) > 0.01:
+        peringatan.append(
+            f"Kas snapshot {kas_snapshot:,.0f} tidak cocok dengan kas dari "
+            f"setoran-order {kas_tercatat:,.0f}; selisih {selisih_kas:,.0f} Rp "
+            "perlu penjelasan.")
+
     return {
         "waktu_snapshot": float(snap["ts"]) if snap else None,
         "total_idr": float(snap["total_idr"]) if snap else None,
@@ -212,6 +252,7 @@ def ringkasan_dari_data(trades, snapshots, fee_pct):
         "pnl_berjalan": berjalan,
         "pnl_berjalan_per_pair": untuk_snapshot,
         "reward_terinferensi": reward_terinferensi,
+        "rekonsiliasi": rekonsiliasi,
         "estimasi_fee": est,
         "estimasi_fee_per_pair": est_per_pair,
         "peringatan": peringatan,
@@ -224,6 +265,7 @@ def ringkasan(conn):
         portfolio_store.list_trades(conn),
         portfolio_store.list_snapshots(conn),
         _fee_pct_cache(conn),
+        portfolio_store.list_deposits(conn),
     )
 
 
@@ -254,6 +296,15 @@ def format_laporan(r):
         f"{r['biaya']['jumlah_trade']} trade belum tercatat)")
     if r["estimasi_fee"]:
         baris.append(f"Estimasi fee dari metadata: Rp {r['estimasi_fee']:,.0f}")
+    rk = r["rekonsiliasi"]
+    baris.append("Rekonsiliasi:")
+    baris.append(f"- Setoran: Rp {rk['deposit']:,.0f}")
+    baris.append(f"- Kas dari setoran-order: Rp {rk['kas_tercatat']:,.0f}")
+    baris.append(f"- Kas di snapshot: Rp {rk['kas_snapshot']:,.0f}")
+    baris.append(f"- Selisih kas: Rp {rk['selisih_kas']:,.0f}")
+    baris.append(f"- Koin tanpa basis: Rp {rk['koin_tanpa_basis']:,.0f}")
+    baris.append(
+        f"- Identitas tertutup: {'ya' if rk['cocok'] else 'tidak'}")
     baris.append("Catatan:")
     for p in r["peringatan"]:
         baris.append(f"- {p}")

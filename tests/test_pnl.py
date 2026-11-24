@@ -127,6 +127,50 @@ def test_reward_staking_dibaca_dari_saldo_bukan_ditolak():
     assert any("reward" in w.lower() for w in hasil["peringatan"])
 
 
+def test_rekonsiliasi_kas_cocok_tanpa_selisi():
+    """Setoran dikurangi order harus sama dengan kas di snapshot."""
+    trades = [_trade("btc_idr", "buy", 1000, 1, 900, fee=0, ts=1)]
+    snap = {
+        "ts": 3, "total_idr": 1000, "contributions_idr": 1000,
+        "market_idr": 0,
+        "breakdown_json": json.dumps([
+            {"coin": "IDR", "pair": None, "qty": 100, "value_idr": 100},
+            {"coin": "btc", "pair": "btc_idr", "qty": 1,
+             "price": 900, "value_idr": 900},
+        ]),
+    }
+    hasil = pnl.ringkasan_dari_data(
+        trades, [snap], {}, deposits=[{"idr": 1000, "ts": 0}])
+    r = hasil["rekonsiliasi"]
+    assert r["kas_tercatat"] == 100
+    assert r["kas_snapshot"] == 100
+    assert r["selisih_kas"] == 0
+    assert r["cocok"] is True
+
+
+def test_rekonsiliasi_menutup_identitas_market():
+    """market = terwujud + berjalan + koin tanpa basis + kas - kas tertarget."""
+    trades = [_trade("btc_idr", "buy", 1000, 1, 900, fee=0, ts=1)]
+    snap = {
+        "ts": 3, "total_idr": 950, "contributions_idr": 1000,
+        "market_idr": -50,
+        "breakdown_json": json.dumps([
+            {"coin": "IDR", "pair": None, "qty": 50, "value_idr": 50},
+            {"coin": "btc", "pair": "btc_idr", "qty": 1,
+             "price": 900, "value_idr": 900},
+        ]),
+    }
+    hasil = pnl.ringkasan_dari_data(
+        trades, [snap], {}, deposits=[{"idr": 1000, "ts": 0}])
+    r = hasil["rekonsiliasi"]
+    assert r["kas_tercatat"] == 100
+    assert r["kas_snapshot"] == 50
+    assert r["selisih_kas"] == -50
+    assert r["cocok"] is True
+    assert any("kas" in w.lower() for w in hasil["peringatan"])
+    assert "Rekonsiliasi" in pnl.format_laporan(hasil)
+
+
 def test_reward_tercatat_mengurangi_estimasi_reward():
     """Baris reward yang sudah ada tidak boleh dihitung dua kali."""
     trades = [
