@@ -171,6 +171,47 @@ def test_rekonsiliasi_menutup_identitas_market():
     assert "Rekonsiliasi" in pnl.format_laporan(hasil)
 
 
+def test_jual_faucet_tanpa_beli_dihitung_pendapatan():
+    """BCH dari faucet berbiaya nol: hasil jual adalah pendapatan, bukan bug."""
+    trades = [dict(pair="bch_idr", side="sell", price=3_606_000,
+                   qty=0.000583, quote=2102, fee=6, ts=5,
+                   source="manual", external_id=None)]
+    hasil = pnl.pnl_berpasangan(trades)["bch_idr"]
+    assert hasil["pendapatan_nol_basis"] == 2096
+    assert hasil["jual_tanpa_beli"] == 0
+
+
+def test_jual_pair_lain_tanpa_beli_tetap_ditolak():
+    """Pair yang tidak dinyatakan faucet tidak boleh dianggap berbiaya nol."""
+    trades = [_trade("btc_idr", "sell", 1000, 1, 1000, fee=0)]
+    hasil = pnl.pnl_berpasangan(trades)["btc_idr"]
+    assert hasil["jual_tanpa_beli"] == 1
+    assert hasil["pendapatan_nol_basis"] == 0
+
+
+def test_identitas_menyertakan_pendapatan_faucet():
+    """Hasil jual faucet ikut menutup identitas rekonsiliasi."""
+    trades = [
+        _trade("btc_idr", "buy", 1000, 1, 900, fee=0, ts=1),
+        dict(pair="bch_idr", side="sell", price=100, qty=1,
+             quote=100, fee=0, ts=2, source="manual", external_id=None),
+    ]
+    snap = {
+        "ts": 3, "total_idr": 1100, "contributions_idr": 1000,
+        "market_idr": 100,
+        "breakdown_json": json.dumps([
+            {"coin": "IDR", "pair": None, "qty": 200, "value_idr": 200},
+            {"coin": "btc", "pair": "btc_idr", "qty": 1,
+             "price": 900, "value_idr": 900},
+        ]),
+    }
+    hasil = pnl.ringkasan_dari_data(
+        trades, [snap], {}, deposits=[{"idr": 1000, "ts": 0}])
+    assert hasil["pendapatan_nol_basis"] == 100
+    assert hasil["rekonsiliasi"]["cocok"] is True
+    assert any("faucet" in w.lower() for w in hasil["peringatan"])
+
+
 def test_reward_tercatat_mengurangi_estimasi_reward():
     """Baris reward yang sudah ada tidak boleh dihitung dua kali."""
     trades = [

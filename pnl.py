@@ -9,6 +9,10 @@ Kuantitas position diambil dari snapshot saldo bursa (otoritatif, sesuai
 sebagai reward staking berbiaya nol. Kekurangan qty berarti ada penjualan
 di luar catatan — P&L berjalan sengaja tidak dihitung.
 
+Koin dalam `KOIN_FAUCET` (dinyatakan pemilik berasal dari faucet) diperlakukan
+berbiaya nol bila dijual tanpa riwayat beli; hasilnya dilaporkan terpisah
+sebagai pendapatan, bukan P&L strategi.
+
 `trades.fee` berisi fee aktual untuk transaksi yang disinkronkan. Bila fee
 benar-benar tidak tersedia, modul tidak mengarang angka: tarif `fee_pct`
 metadata dipakai hanya sebagai estimasi dan diberi label demikian.
@@ -23,6 +27,11 @@ from pathlib import Path
 import portfolio_store
 
 MAX_UMUR_METADATA_S = 86400
+
+# Koin yang dinyatakan pemilik berasal dari faucet, jadi biaya perolehan nol.
+# Keputusan 2026-11-24. Mengubah daftar ini perlu catatan tertulis: jalur ini
+# tidak boleh dipakai untuk menyelamatkan transaksi yang kehilangan riwayat beli.
+KOIN_FAUCET = frozenset({"bch_idr"})
 
 
 def biaya(trades):
@@ -52,6 +61,7 @@ def pnl_berpasangan(trades):
         s = hasil.setdefault(pair, {
             "qty": 0.0, "basis": 0.0, "basis_per_qty": 0.0,
             "realized_idr": 0.0, "jual_tanpa_beli": 0,
+            "pendapatan_nol_basis": 0.0,
         })
         qty = float(t.get("qty") or 0)
         quote = float(t.get("quote") or 0)
@@ -64,7 +74,10 @@ def pnl_berpasangan(trades):
             s["basis"] += quote + fee
         elif side == "sell":
             if s["qty"] <= 0:
-                s["jual_tanpa_beli"] += 1
+                if pair in KOIN_FAUCET:
+                    s["pendapatan_nol_basis"] += quote - fee
+                else:
+                    s["jual_tanpa_beli"] += 1
                 continue
             basis_per_qty = s["basis"] / s["qty"]
             terpakai = min(qty, s["qty"])
@@ -188,9 +201,11 @@ def ringkasan_dari_data(trades, snapshots, fee_pct, deposits=None):
         for pair, b in nilai.items()
         if pair != "IDR" and pair not in per_pair)
     terwujud = sum(s["realized_idr"] for s in per_pair.values())
+    pendapatan_nol = sum(
+        s["pendapatan_nol_basis"] for s in per_pair.values())
     market = float(snap["market_idr"]) if snap else None
-    hitungan = (terwujud + (berjalan or 0.0) + koin_tanpa_basis
-                + kas_snapshot - kas_tercatat)
+    hitungan = (terwujud + pendapatan_nol + (berjalan or 0.0)
+                + koin_tanpa_basis + kas_snapshot - kas_tercatat)
     cocok = (snap is not None and berjalan is not None and market is not None
              and abs(hitungan - market) <= 0.01)
     rekonsiliasi = {
@@ -235,6 +250,11 @@ def ringkasan_dari_data(trades, snapshots, fee_pct, deposits=None):
             "Metadata pair basi untuk: " + ", ".join(sorted(basi)) +
             "; estimasi fee hanya indikatif.")
 
+    if pendapatan_nol > 0:
+        peringatan.append(
+            f"Pendapatan dari koin faucet (biaya nol): Rp {pendapatan_nol:,.0f}; "
+            "dilaporkan terpisah dari P&L strategi.")
+
     if abs(selisih_kas) > 0.01:
         peringatan.append(
             f"Kas snapshot {kas_snapshot:,.0f} tidak cocok dengan kas dari "
@@ -248,7 +268,8 @@ def ringkasan_dari_data(trades, snapshots, fee_pct, deposits=None):
         "market_idr": float(snap["market_idr"]) if snap else None,
         "biaya": bi,
         "per_pair": per_pair,
-        "pnl_terwujud": sum(s["realized_idr"] for s in per_pair.values()),
+        "pnl_terwujud": terwujud,
+        "pendapatan_nol_basis": pendapatan_nol,
         "pnl_berjalan": berjalan,
         "pnl_berjalan_per_pair": untuk_snapshot,
         "reward_terinferensi": reward_terinferensi,
@@ -281,6 +302,10 @@ def format_laporan(r):
     else:
         baris.append("Snapshot: tidak ada")
     baris.append(f"P&L terwujud (basis rata-rata): Rp {r['pnl_terwujud']:,.0f}")
+    if r["pendapatan_nol_basis"]:
+        baris.append(
+            "Pendapatan koin faucet (di luar strategi): "
+            f"Rp {r['pendapatan_nol_basis']:,.0f}")
     if r["pnl_berjalan"] is None:
         baris.append("P&L berjalan: tidak dihitung (lihat catatan).")
     else:
