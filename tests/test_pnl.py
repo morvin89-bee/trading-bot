@@ -212,6 +212,27 @@ def test_identitas_menyertakan_pendapatan_faucet():
     assert any("faucet" in w.lower() for w in hasil["peringatan"])
 
 
+def test_market_dihitung_ulang_dari_deposits_bila_snapshot_basi():
+    """Snapshot lama memakai setoran lama; laporan harus hitung ulang market."""
+    trades = [_trade("btc_idr", "buy", 1000, 1, 900, fee=0, ts=1)]
+    snap = {
+        "ts": 3, "total_idr": 950, "contributions_idr": 1000,
+        "market_idr": -50,
+        "breakdown_json": json.dumps([
+            {"coin": "IDR", "pair": None, "qty": 50, "value_idr": 50},
+            {"coin": "btc", "pair": "btc_idr", "qty": 1,
+             "price": 900, "value_idr": 900},
+        ]),
+    }
+    hasil = pnl.ringkasan_dari_data(
+        trades, [snap], {}, deposits=[{"idr": 900, "ts": 0}])
+    r = hasil["rekonsiliasi"]
+    assert r["market_tersimpan"] == -50
+    assert r["market_snapshot"] == 50
+    assert r["cocok"] is True
+    assert any("basi" in w.lower() for w in hasil["peringatan"])
+
+
 def test_reward_tercatat_mengurangi_estimasi_reward():
     """Baris reward yang sudah ada tidak boleh dihitung dua kali."""
     trades = [

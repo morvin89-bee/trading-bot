@@ -203,7 +203,14 @@ def ringkasan_dari_data(trades, snapshots, fee_pct, deposits=None):
     terwujud = sum(s["realized_idr"] for s in per_pair.values())
     pendapatan_nol = sum(
         s["pendapatan_nol_basis"] for s in per_pair.values())
-    market = float(snap["market_idr"]) if snap else None
+    setoran_sampai = None
+    market_tersimpan = float(snap["market_idr"]) if snap else None
+    market = market_tersimpan
+    if snap and deposits:
+        setoran_sampai = sum(
+            float(d.get("idr") or 0) for d in deposits
+            if float(d.get("ts") or 0) <= float(snap["ts"]))
+        market = float(snap["total_idr"]) - setoran_sampai
     hitungan = (terwujud + pendapatan_nol + (berjalan or 0.0)
                 + koin_tanpa_basis + kas_snapshot - kas_tercatat)
     cocok = (snap is not None and berjalan is not None and market is not None
@@ -215,6 +222,7 @@ def ringkasan_dari_data(trades, snapshots, fee_pct, deposits=None):
         "selisih_kas": selisih_kas,
         "koin_tanpa_basis": koin_tanpa_basis,
         "hitung_market": hitungan,
+        "market_tersimpan": market_tersimpan,
         "market_snapshot": market,
         "cocok": cocok,
     }
@@ -250,6 +258,12 @@ def ringkasan_dari_data(trades, snapshots, fee_pct, deposits=None):
             "Metadata pair basi untuk: " + ", ".join(sorted(basi)) +
             "; estimasi fee hanya indikatif.")
 
+    if (market_tersimpan is not None and market is not None
+            and abs(market_tersimpan - market) > 0.01):
+        peringatan.append(
+            f"market_idr snapshot ({market_tersimpan:,.0f}) basi terhadap "
+            f"catatan setoran; dipakai hitungan ulang ({market:,.0f}).")
+
     if pendapatan_nol > 0:
         peringatan.append(
             f"Pendapatan dari koin faucet (biaya nol): Rp {pendapatan_nol:,.0f}; "
@@ -264,8 +278,10 @@ def ringkasan_dari_data(trades, snapshots, fee_pct, deposits=None):
     return {
         "waktu_snapshot": float(snap["ts"]) if snap else None,
         "total_idr": float(snap["total_idr"]) if snap else None,
-        "contributions_idr": float(snap["contributions_idr"]) if snap else None,
-        "market_idr": float(snap["market_idr"]) if snap else None,
+        "contributions_idr": (
+            setoran_sampai if setoran_sampai is not None
+            else (float(snap["contributions_idr"]) if snap else None)),
+        "market_idr": market,
         "biaya": bi,
         "per_pair": per_pair,
         "pnl_terwujud": terwujud,
