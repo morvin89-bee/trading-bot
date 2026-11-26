@@ -1,3 +1,7 @@
+import json
+from types import SimpleNamespace
+
+import portfolio_store as ps
 import scheduler
 
 
@@ -40,3 +44,36 @@ def test_summary_menampilkan_idr():
     angka = [float(l.split("Rp ")[1].replace(".", "")) for l in teks.splitlines()
              if l.startswith("  ") and "Rp" in l]
     assert sum(angka) == out["total_idr"]
+
+
+def test_summary_menampilkan_pnl_bersih(tmp_conn):
+    """Ringkasan harian menyertakan P&L bersih setelah fee."""
+    ps.insert_deposit(tmp_conn, 1000, 1)
+    ps.insert_trade(tmp_conn, dict(
+        pair="btc_idr", side="buy", price=1000, qty=1, quote=900,
+        fee=10, ts=2, source="manual", external_id=None))
+    ps.insert_snapshot(tmp_conn, {
+        "ts": 3, "total_idr": 1100, "contributions_idr": 1000,
+        "market_idr": 100,
+        "breakdown_json": json.dumps([
+            {"coin": "IDR", "pair": None, "qty": 200, "value_idr": 200},
+            {"coin": "btc", "pair": "btc_idr", "qty": 1,
+             "price": 900, "value_idr": 900},
+        ]),
+    })
+    out = {"holdings": [SimpleNamespace(coin="btc", value_idr=900.0)],
+           "total_idr": 1100.0, "actions": []}
+
+    teks = scheduler._summary(out, tmp_conn)
+
+    assert "P&L bersih" in teks
+    assert "Rp 100" in teks
+    assert "terwujud Rp 0" in teks
+    assert "fee Rp 10" in teks
+
+
+def test_summary_tanpa_conn_tetap_aman():
+    """Pemanggil lama yang tidak memberi conn tidak boleh gagal."""
+    teks = scheduler._summary({"holdings": [], "total_idr": 0, "actions": []})
+    assert "Snapshot portofolio" in teks
+    assert "P&L" not in teks
